@@ -60,7 +60,12 @@ defmodule CRDT.Generators do
   def op(:pn_counter, actor),
     do: tuple({one_of([constant(:increment), constant(:decrement)]), actor, integer(0..5)})
 
-  def op(:lww_register, actor), do: tuple({constant(:set), actor, member_of(@elements)})
+  def op(:lww_register, actor),
+    do:
+      one_of([
+        tuple({constant(:set), actor, member_of(@elements)}),
+        tuple({constant(:new), actor, member_of(@elements)})
+      ])
 
   def op(:aw_or_set, actor),
     do:
@@ -90,6 +95,7 @@ defmodule CRDT.Generators do
   defp apply_op(:pn_counter, {:increment, actor, n}, s), do: CRDT.PNCounter.increment(s, actor, n)
   defp apply_op(:pn_counter, {:decrement, actor, n}, s), do: CRDT.PNCounter.decrement(s, actor, n)
   defp apply_op(:lww_register, {:set, _actor, v}, s), do: CRDT.LWWRegister.set(s, v)
+  defp apply_op(:lww_register, {:new, _actor, v}, _s), do: CRDT.LWWRegister.new(v)
   defp apply_op(:aw_or_set, {:add, actor, v}, s), do: CRDT.AWORSet.add(s, actor, v)
   defp apply_op(:aw_or_set, {:remove, _actor, v}, s), do: CRDT.AWORSet.remove(s, v)
 
