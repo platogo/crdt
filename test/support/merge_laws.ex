@@ -14,7 +14,7 @@ defmodule CRDT.MergeLaws do
       if :commutative in known_failures, do: @tag(:known_failure)
 
       property "#{type}: merge is commutative" do
-        check all({a, b, _c} <- CRDT.Generators.replicas(unquote(type))) do
+        check all({a, b, _c} <- CRDT.Generators.replicas(unquote(type)), max_runs: 200) do
           assert CRDT.MergeLaws.observe(CRDT.merge(a, b)) ==
                    CRDT.MergeLaws.observe(CRDT.merge(b, a))
         end
@@ -23,7 +23,7 @@ defmodule CRDT.MergeLaws do
       if :associative in known_failures, do: @tag(:known_failure)
 
       property "#{type}: merge is associative" do
-        check all({a, b, c} <- CRDT.Generators.replicas(unquote(type))) do
+        check all({a, b, c} <- CRDT.Generators.replicas(unquote(type)), max_runs: 200) do
           assert CRDT.MergeLaws.observe(CRDT.merge(CRDT.merge(a, b), c)) ==
                    CRDT.MergeLaws.observe(CRDT.merge(a, CRDT.merge(b, c)))
         end
@@ -32,7 +32,7 @@ defmodule CRDT.MergeLaws do
       if :idempotent in known_failures, do: @tag(:known_failure)
 
       property "#{type}: merge is idempotent" do
-        check all(a <- CRDT.Generators.state(unquote(type))) do
+        check all(a <- CRDT.Generators.state(unquote(type)), max_runs: 200) do
           assert CRDT.MergeLaws.observe(CRDT.merge(a, a)) == CRDT.MergeLaws.observe(a)
         end
       end

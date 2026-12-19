@@ -4,6 +4,13 @@ defmodule CRDT.AWORMap do
 
   An AWORMap is a map of keys to CRDTs. It is a CRDT itself and can be used to
   implement other CRDTs.
+
+  Removing a key only hides it. The value stays in the map so that merging
+  never depends on the order in which replicas are merged: `entries` is
+  merged for all keys, dead or alive, and `keys` decides which are visible.
+  The consequence is that a removed key whose value is merged with a replica
+  that still holds it shows the old value again after a re-add. A removal is
+  not a reset, so use a fresh key if a value must start from scratch.
   """
 
   @type t :: %__MODULE__{
@@ -59,7 +66,9 @@ defmodule CRDT.AWORMap do
   end
 
   @doc """
-  Removes the given `crdt` under `key` in the AWORMap.
+  Removes `key` from the AWORMap.
+
+  The value is kept as hidden state, see the module documentation.
 
   ## Examples:
 
@@ -72,15 +81,12 @@ defmodule CRDT.AWORMap do
             entries: %{}
           }
         },
-        entries: %{}
+        entries: %{key: %CRDT.GCounter{}}
       }
   """
   @spec remove(t(), CRDT.key()) :: t()
-  def remove(%__MODULE__{keys: keys, entries: entries}, key) do
-    %__MODULE__{
-      keys: CRDT.AWORSet.remove(keys, key),
-      entries: Map.delete(entries, key)
-    }
+  def remove(%__MODULE__{keys: keys} = awor_map, key) do
+    %__MODULE__{awor_map | keys: CRDT.AWORSet.remove(keys, key)}
   end
 
   @doc """
@@ -94,7 +100,9 @@ defmodule CRDT.AWORMap do
       {:ok, %CRDT.GCounter{}}
   """
   @spec fetch(t(), CRDT.key()) :: {:ok, CRDT.crdt()} | :error
-  def fetch(%__MODULE__{entries: entries}, key), do: Map.fetch(entries, key)
+  def fetch(%__MODULE__{entries: entries} = awor_map, key) do
+    if has_key?(awor_map, key), do: Map.fetch(entries, key), else: :error
+  end
 
   @doc """
   Fetches the crdt for the given `key` from the AWORMap.
@@ -110,7 +118,12 @@ defmodule CRDT.AWORMap do
       %CRDT.GCounter{}
   """
   @spec fetch!(t(), CRDT.key()) :: CRDT.crdt()
-  def fetch!(%__MODULE__{entries: entries}, key), do: Map.fetch!(entries, key)
+  def fetch!(%__MODULE__{} = awor_map, key) do
+    case fetch(awor_map, key) do
+      {:ok, crdt} -> crdt
+      :error -> raise KeyError, key: key, term: awor_map
+    end
+  end
 
   @doc """
   Gets the `key` in the AWORMap. If `key` is not present in AWORMap, `default` is returned.
@@ -126,7 +139,12 @@ defmodule CRDT.AWORMap do
       %CRDT.GCounter{}
   """
   @spec get(t(), CRDT.key(), CRDT.crdt()) :: CRDT.crdt()
-  def get(%__MODULE__{entries: entries}, key, default \\ nil), do: Map.get(entries, key, default)
+  def get(%__MODULE__{} = awor_map, key, default \\ nil) do
+    case fetch(awor_map, key) do
+      {:ok, crdt} -> crdt
+      :error -> default
+    end
+  end
 
   @doc """
   Updates the `key` in the AWORMap with the given function to the crdt on behalf of `actor`.
@@ -149,17 +167,17 @@ defmodule CRDT.AWORMap do
       %{key: 5}
   """
   @spec update(t(), CRDT.actor(), CRDT.key(), CRDT.crdt(), (CRDT.crdt() -> CRDT.crdt())) :: t()
-  def update(%__MODULE__{entries: entries} = awor_map, actor, key, default, fun)
+  def update(%__MODULE__{} = awor_map, actor, key, default, fun)
       when is_function(fun) do
     CRDT.impl_for!(default)
 
-    case entries do
-      %{^key => crdt} ->
+    case fetch(awor_map, key) do
+      {:ok, crdt} ->
         new_crdt = fun.(crdt)
         CRDT.impl_for!(new_crdt)
         put(awor_map, actor, key, new_crdt)
 
-      %{} ->
+      :error ->
         put(awor_map, actor, key, default)
     end
   end
@@ -180,11 +198,9 @@ defmodule CRDT.AWORMap do
       %{key: 1}
   """
   @spec update!(t(), CRDT.actor(), CRDT.key(), (CRDT.crdt() -> CRDT.crdt())) :: t()
-  def update!(%__MODULE__{entries: entries} = awor_map, actor, key, fun)
+  def update!(%__MODULE__{} = awor_map, actor, key, fun)
       when is_function(fun) do
-    crdt = Map.fetch!(entries, key)
-
-    put(awor_map, actor, key, fun.(crdt))
+    put(awor_map, actor, key, fun.(fetch!(awor_map, key)))
   end
 
   @doc """
@@ -204,7 +220,7 @@ defmodule CRDT.AWORMap do
       false
   """
   @spec has_key?(t(), CRDT.key()) :: boolean
-  def has_key?(%__MODULE__{entries: entries}, key), do: Map.has_key?(entries, key)
+  def has_key?(%__MODULE__{keys: keys}, key), do: key in CRDT.value(keys)
 end
 
 defimpl CRDT.Access, for: CRDT.AWORMap do
@@ -326,12 +342,9 @@ defimpl CRDT, for: CRDT.AWORMap do
       ...> |> CRDT.value()
       %{counter: 3, map: %{key: 0}}
   """
-  def value(%CRDT.AWORMap{entries: entries}) do
-    for {key, crdt} <- entries, into: %{} do
-      {
-        key,
-        CRDT.value(crdt)
-      }
+  def value(%CRDT.AWORMap{keys: keys, entries: entries}) do
+    for key <- CRDT.value(keys), into: %{} do
+      {key, CRDT.value(Map.fetch!(entries, key))}
     end
   end
 
@@ -365,20 +378,10 @@ defimpl CRDT, for: CRDT.AWORMap do
       ) do
     keys = CRDT.merge(keys_a, keys_b)
 
+    # Values of removed keys are merged as well, otherwise the result would
+    # depend on the order of merges.
     entries =
-      for key <- CRDT.value(keys), reduce: %{} do
-        entries ->
-          case {entries_a, entries_b} do
-            {%{^key => crdt_a}, %{^key => crdt_b}} ->
-              Map.put(entries, key, CRDT.merge(crdt_a, crdt_b))
-
-            {%{^key => crdt_a}, %{}} ->
-              Map.put(entries, key, crdt_a)
-
-            {%{}, %{^key => crdt_b}} ->
-              Map.put(entries, key, crdt_b)
-          end
-      end
+      Map.merge(entries_a, entries_b, fn _key, crdt_a, crdt_b -> CRDT.merge(crdt_a, crdt_b) end)
 
     %CRDT.AWORMap{keys: keys, entries: entries}
   end
