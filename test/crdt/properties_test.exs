@@ -187,9 +187,10 @@ defmodule CRDT.PropertiesTest do
       bare = Map.delete(DotContext.new(), :dot_cloud)
       {_dot, next} = DotContext.next_dot(DotContext.new(), :b)
 
-      assert DotContext.contains?(DotContext.merge(bare, next), {:b, 1})
-      assert DotContext.contains?(DotContext.merge(next, bare), {:b, 1})
-      assert {{:a, 1}, _} = DotContext.next_dot(bare, :a)
+      # apply/3 keeps the compiler from rejecting the deliberately malformed struct
+      assert DotContext.contains?(apply(DotContext, :merge, [bare, next]), {:b, 1})
+      assert DotContext.contains?(apply(DotContext, :merge, [next, bare]), {:b, 1})
+      assert {{:a, 1}, _} = apply(DotContext, :next_dot, [bare, :a])
     end
   end
 end
