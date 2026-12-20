@@ -7,19 +7,15 @@ defmodule CRDT.DotContext do
   at most the version stored for `actor`. This is correct because replicas
   exchange their full state, so a replica that has seen version `n` of an actor
   has also seen all versions before it.
-
-  The struct still has a `dot_cloud` field. It is always empty and ignored, and
-  only exists so that replicas that run a release which reads it keep working
-  while a new release rolls out. It will be removed afterwards.
   """
 
   @type actor :: term
   @type version :: pos_integer
   @type dot :: {actor, version}
 
-  @type t :: %__MODULE__{version_vector: %{actor => version}, dot_cloud: []}
+  @type t :: %__MODULE__{version_vector: %{actor => version}}
 
-  defstruct version_vector: %{}, dot_cloud: []
+  defstruct version_vector: %{}
 
   @doc """
   Creates a new, empty DotContext.
