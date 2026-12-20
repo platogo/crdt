@@ -100,7 +100,7 @@ Values are merged with their own `merge`. Nested maps can be read and changed wi
 
 `AWORSet` and `AWORMap` are built on two internal modules:
 
-- `CRDT.DotContext` records which events a replica has seen. A version vector (`%{a: 3}` means all events of `a` up to version 3) is kept compact, and a dot cloud holds the events that are not contiguous yet.
+- `CRDT.DotContext` records which events a replica has seen. A version vector (`%{a: 3}` means all events of `a` up to version 3) is all it stores, because replicas exchange full states.
 - `CRDT.DotKernel` maps dots, which are `{actor, version}` pairs, to values. Removing a value deletes its dot from the entries but not from the context, and the context then acts as a tombstone. When merging, a dot that is missing on one side but covered by its context was removed, and a dot the context has never seen is new.
 
 `AWORSet.add/3` replaces the value's old dots with a fresh one. A concurrent remove has never seen that dot, so the add wins.
@@ -113,8 +113,17 @@ The merge laws of every type are checked with property tests ([StreamData](https
 
 ## Limitations
 
-- `CRDT.DeltaAWORSet` is an unfinished experiment and not covered by the tests.
-- `DotContext.contains?/2` is linear in the size of the dot cloud, and `DotKernel.remove/2` scans all entries. Both are fine for small and short-lived data.
+- Replicas always exchange their full state, see the possible extension below.
+
+- `DotKernel.remove/2` scans all entries, which is fine for small and short-lived data.
+
+## Possible extension: delta states
+
+A delta-state CRDT lets each update return a small delta instead of the whole new state. The delta is itself a valid state of the same type, so the receiver merges it with the ordinary `merge/2`, and deltas can be batched, duplicated and reordered like full states.
+
+It would pay off for large states that change in small steps and are replicated often, such as a map with thousands of keys where one key changes at a time, or replication over a slow or metered link. It would not help for counters, which are one integer per actor, or for small states.
+
+The library had an unfinished `DeltaAWORSet` for this, which was removed. Adding it back needs mutators that return `{state, delta}`, and a dot cloud in `CRDT.DotContext`, because a receiver can get deltas out of order and then holds dots that are not contiguous with its version vector. Without deltas the version vector alone is enough.
 
 ## Further reading
 

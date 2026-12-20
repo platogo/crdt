@@ -126,21 +126,22 @@ defmodule CRDT.PropertiesTest do
   end
 
   describe "DotContext" do
-    property "compress keeps every dot and adds none" do
-      check all(context <- Generators.dot_context()) do
-        compressed = DotContext.compress(context)
+    property "next_dot returns a dot that was not contained before" do
+      check all(context <- Generators.dot_context(), actor <- member_of(Generators.actors())) do
+        {dot, next} = DotContext.next_dot(context, actor)
 
-        for dot <- Generators.all_dots() do
-          assert DotContext.contains?(compressed, dot) == DotContext.contains?(context, dot)
-        end
+        refute DotContext.contains?(context, dot)
+        assert DotContext.contains?(next, dot)
       end
     end
 
-    property "compress is idempotent" do
-      check all(context <- Generators.dot_context()) do
-        once = DotContext.compress(context)
+    property "next_dot keeps all dots of the context" do
+      check all(context <- Generators.dot_context(), actor <- member_of(Generators.actors())) do
+        {_dot, next} = DotContext.next_dot(context, actor)
 
-        assert DotContext.compress(once) == once
+        for dot <- Generators.all_dots(), DotContext.contains?(context, dot) do
+          assert DotContext.contains?(next, dot)
+        end
       end
     end
 
@@ -153,6 +154,36 @@ defmodule CRDT.PropertiesTest do
                    (DotContext.contains?(a, dot) or DotContext.contains?(b, dot))
         end
       end
+    end
+
+    property "merge is commutative, associative and idempotent" do
+      check all(
+              a <- Generators.dot_context(),
+              b <- Generators.dot_context(),
+              c <- Generators.dot_context()
+            ) do
+        assert DotContext.merge(a, b) == DotContext.merge(b, a)
+
+        assert DotContext.merge(DotContext.merge(a, b), c) ==
+                 DotContext.merge(a, DotContext.merge(b, c))
+
+        assert DotContext.merge(a, a) == a
+      end
+    end
+
+    test "states from a version with a dot_cloud field still merge" do
+      legacy =
+        CRDT.AWORSet.new()
+        |> CRDT.AWORSet.add(:b, 2)
+        |> update_in(
+          [Access.key!(:dot_kernel), Access.key!(:dot_context)],
+          &Map.put(&1, :dot_cloud, [])
+        )
+
+      current = CRDT.AWORSet.add(CRDT.AWORSet.new(), :a, 1)
+
+      assert Enum.sort(CRDT.value(CRDT.merge(legacy, current))) == [1, 2]
+      assert Enum.sort(CRDT.value(CRDT.merge(current, legacy))) == [1, 2]
     end
   end
 end

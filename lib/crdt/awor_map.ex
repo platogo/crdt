@@ -29,7 +29,7 @@ defmodule CRDT.AWORMap do
       %CRDT.AWORMap{
         keys: %CRDT.AWORSet{
           dot_kernel: %CRDT.DotKernel{
-            dot_context: %CRDT.DotContext{version_vector: %{}, dot_cloud: []},
+            dot_context: %CRDT.DotContext{version_vector: %{}},
             entries: %{}
           }
         },
@@ -48,7 +48,7 @@ defmodule CRDT.AWORMap do
       %CRDT.AWORMap{
         keys: %CRDT.AWORSet{
           dot_kernel: %CRDT.DotKernel{
-            dot_context: %CRDT.DotContext{version_vector: %{a: 1}, dot_cloud: []},
+            dot_context: %CRDT.DotContext{version_vector: %{a: 1}},
             entries: %{{:a, 1} => :key}
           }
         },
@@ -77,7 +77,7 @@ defmodule CRDT.AWORMap do
       %CRDT.AWORMap{
         keys: %CRDT.AWORSet{
           dot_kernel: %CRDT.DotKernel{
-            dot_context: %CRDT.DotContext{version_vector: %{a: 1}, dot_cloud: []},
+            dot_context: %CRDT.DotContext{version_vector: %{a: 1}},
             entries: %{}
           }
         },
@@ -364,7 +364,6 @@ defimpl CRDT, for: CRDT.AWORMap do
           dot_kernel: %CRDT.DotKernel{
             dot_context: %CRDT.DotContext{
               version_vector: %{a: 1, b: 1},
-              dot_cloud: []
             },
             entries: %{{:a, 1} => :counter, {:b, 1} => :counter}
           }

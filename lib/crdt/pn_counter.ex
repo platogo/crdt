@@ -2,8 +2,7 @@ defmodule CRDT.PNCounter do
   @moduledoc """
   A PN-Counter is a CRDT that can be used to count events that can be both incremented and decremented.
 
-  They are no delta CRDTs, so they are not space efficient. They are however commutative and associative,
-  so they can be merged without any conflicts.
+  Merging is commutative, associative and idempotent, so replicas can be merged in any order without conflicts.
   """
 
   defstruct pos: %{}, neg: %{}
