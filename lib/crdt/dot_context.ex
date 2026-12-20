@@ -10,10 +10,10 @@ defmodule CRDT.DotContext do
   @type version :: pos_integer
   @type dot :: {actor, version}
 
-  @opaque t :: %__MODULE__{
-            version_vector: %{actor => version},
-            dot_cloud: list(dot)
-          }
+  @type t :: %__MODULE__{
+          version_vector: %{actor => version},
+          dot_cloud: list(dot)
+        }
 
   defstruct version_vector: %{}, dot_cloud: []
 

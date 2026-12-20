@@ -13,10 +13,10 @@ defmodule CRDT.DotKernel do
   @type dot :: {actor, version}
   @type value :: term
 
-  @opaque t :: %__MODULE__{
-            dot_context: CRDT.DotContext.t(),
-            entries: %{dot => value}
-          }
+  @type t :: %__MODULE__{
+          dot_context: CRDT.DotContext.t(),
+          entries: %{dot => value}
+        }
 
   defstruct dot_context: CRDT.DotContext.new(), entries: %{}
 
