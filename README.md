@@ -1,301 +1,127 @@
 # CRDT
 
-This is a set of basic, composable and extensible CRDTs.
+Composable state-based CRDTs (Conflict-free Replicated Data Types) for Elixir, with no runtime dependencies.
 
-A CRDT is defined as Conflict-free Replicated Data Type,
-see https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type
+A CRDT is a data structure that can be updated independently on several replicas and merged afterwards, in any order and any number of times, without conflicts. See [Wikipedia](https://en.wikipedia.org/wiki/Conflict-free_replicated_data_type) for the background.
 
-Please refer to the API Reference for usage documentation and examples.
+This library has no processes, networking or persistence. A CRDT is a plain struct, and you decide how replicas are stored, sent and merged.
 
-## Table of Contents
+## Why this library
 
-- [Installation](#installation)
-- [List of implemented CRDTs](#list-of-implemented-crdts)
-- [Usage](#usage)
-  - [GCounter](#crdt-gcounter)
-  - [PNCounter](#crdt-pncounter)
-  - [LWWRegister](#crdt-lwwregister)
-  - [AWORSet](#crdt-aworset)
-  - [AWORMap](#crdt-awormap)
-- [Known issues and limitations](#known-issues-and-limitations)
-- [Acknowledgments](#acknowledgments)
-- [License](#license)
+The library was written for a backend service that keeps per-user state in memory on several nodes at once. The state is a mix of counters, records that are created and ended (sessions), and configuration values, and it lives for tens of minutes. That use case shaped the design, and it is why the library may not fit others:
+
+- **Composition.** Most state is a tree: a map of counters, sets and further maps. `AWORMap` stores any CRDT as a value, including other maps, so a whole structure merges with one `CRDT.merge/2`.
+- **Whole-state replication.** Replicas exchange their full state. Updates are mostly counter increments, and counters are one integer per actor, so there is nothing to gain from deltas.
+- **Short lifetimes.** There is no garbage collection of causal metadata or removed values. Metadata grows with the number of writes and actors, and the data is expected to be dropped before that matters. Use something else for data that lives for months.
+- **Explicit actors.** Every write takes an actor argument. You choose the granularity, for example one actor per node or per process, and nothing depends on hidden node identity.
+- **Plain data.** CRDTs are structs of maps and lists, so they can be sent between nodes with `:erlang.term_to_binary/1` or stored as they are.
 
 ## Installation
 
-If [available in Hex](https://hex.pm/docs/publish), the package can be installed
-by adding `crdt` to your list of dependencies in `mix.exs`:
+The package is not published on Hex. The `crdt` package there is an unrelated library. Add it as a Git dependency:
 
 ```elixir
 def deps do
   [
-    {:crdt, "~> 0.1.0"}
+    {:crdt, github: "platogo/crdt"}
   ]
 end
 ```
 
-Documentation can be generated with [ExDoc](https://github.com/elixir-lang/ex_doc)
-and published on [HexDocs](https://hexdocs.pm). Once published, the docs can
-be found at <https://hexdocs.pm/crdt>.
-
-## List of implemented CRDTs
-
-| Data Type | LWW-Register | AWORSet | GCounter | PNCounter | AWORMap | Delta-AWORSet |
-|-----------|:---:|:---:|:---:|:---:|:---:|:---:|
-| **CRDT Type** | Commutative | Convergent | Convergent | Convergent | Convergent | Convergent |
-
 ## Usage
 
-These are simple examples that should give an idea of how to use some of the data types,
-and what to expect in each case.
+Every type implements the `CRDT` protocol: `CRDT.value/1` returns the plain Elixir value and `CRDT.merge/2` joins two replicas.
 
-### `CRDT.GCounter`
+| Type | Use it for | Value |
+|------|------------|-------|
+| `CRDT.GCounter` | counters that only grow | integer |
+| `CRDT.PNCounter` | counters that grow and shrink | integer |
+| `CRDT.LWWRegister` | a single value where the latest write wins | the value |
+| `CRDT.AWORSet` | sets where a concurrent add beats a remove | list |
+| `CRDT.AWORMap` | maps from keys to other CRDTs | map of values |
 
-A `CRDT.GCounter` is a growth-only counter. It can be initialized with positive values on
-behalf of actors. The resulting value will always be the sum of the values across actors.
-An empty counter will have the value '0'.
-
-
-#### Initializing
-
-``` elixir
-counter = CRDT.GCounter.new
-CRDT.value(counter) # => 0
-
-counter = CRDT.GCounter.new(actor1: 5, actor2: 10)
-CRDT.value(counter) # => 15
-```
-
-#### Incrementing
-
-Incrementing a `CRDT.GCounter` is done via the `CRDT.GCounter.incrementrement/2` function.
-If the actor key does not exist yet, it is assumed that the given value is the starting
-value.
+### Counters
 
 ``` elixir
-counter = CRDT.GCounter.new
-counter = counter |> CRDT.GCounter.incrementrement(:a, 5) # => %CRDT.GCounter{value: %{a: 5}}
-counter = counter |> CRDT.GCounter.incrementrement(:a, 2) # => %CRDT.GCounter{value: %{a: 7}}
-CRDT.value(counter) # => 7
+a = CRDT.GCounter.new() |> CRDT.GCounter.increment(:node_a, 5)
+b = CRDT.GCounter.new() |> CRDT.GCounter.increment(:node_b, 3)
+CRDT.value(CRDT.merge(a, b)) # => 8
+
+CRDT.PNCounter.new()
+|> CRDT.PNCounter.increment(:node_a, 5)
+|> CRDT.PNCounter.decrement(:node_a, 2)
+|> CRDT.value() # => 3
 ```
 
-#### Merging
-
-Merging two GCounters preserves all actors in both, taking the higher value if an actor exists in both GCounters.
+### Registers
 
 ``` elixir
-counter1 = CRDT.GCounter.new(actor1: 5, actor2: 3)
-counter2 = CRDT.GCounter.new(actor2: 1, actor3: 8)
-CRDT.merge(counter1, counter2) # => %CRDT.GCounter{value: %{actor1: 5, actor2: 3, actor3: 8}}
+old = CRDT.LWWRegister.new("old")
+new = CRDT.LWWRegister.set(old, "new")
+CRDT.value(CRDT.merge(old, new)) # => "new"
 ```
 
-### `CRDT.PNCounter`
+The latest timestamp wins, taken from `System.system_time/0`. Clock skew between nodes decides which write is the latest. Equal timestamps are broken by comparing the values, so merge gives the same result in any order.
 
-A `CRDT.PNCounter` is used to process events that can increment or decrement the value.
-
-#### Initializing
-
-When initialized without starting values, the `CRDT.PNCounter` initial value is '0'.
+### Sets
 
 ``` elixir
-counter = CRDT.PNCounter.new #=> %CRDT.PNCounter{pos: %{}, neg: %{}}
-CRDT.value(counter) #=> 0
+base = CRDT.AWORSet.new() |> CRDT.AWORSet.add(:node_a, "x")
+removed = CRDT.AWORSet.remove(base, "x")
+added = CRDT.AWORSet.add(base, :node_b, "x")
+CRDT.value(CRDT.merge(removed, added)) # => ["x"]
 ```
 
-Initial values can be supplied as positive and negative actor => value maps.
+A remove only affects the adds its replica has observed, so a concurrent add survives.
+
+### Maps
 
 ``` elixir
-counter = CRDT.PNCounter.new(pos: %{a: 1, b: 2}, neg: %{a: 8, b: 7}) 
-CRDT.value(counter) #=> -12
+player =
+  CRDT.AWORMap.new()
+  |> CRDT.AWORMap.put(:node_a, :score, CRDT.GCounter.new())
+  |> CRDT.AWORMap.put(:node_a, :sessions, CRDT.AWORMap.new())
+
+a = CRDT.AWORMap.update!(player, :node_a, :score, &CRDT.GCounter.increment(&1, :node_a, 10))
+b = CRDT.AWORMap.update!(player, :node_b, :score, &CRDT.GCounter.increment(&1, :node_b, 5))
+
+CRDT.value(CRDT.merge(a, b)) # => %{score: 15, sessions: %{}}
 ```
 
-#### Incrementing
-Incrementing a `CRDT.PNCounter` is done via the `CRDT.PNCounter.increment/3` function.
-Incrementing a pncounter will update only the `pos` actor => value map.
-If no value is given, it will be updated by 1 by default.
+Values are merged with their own `merge`. Nested maps can be read and changed with `CRDT.Access.get_in/2`, `put_in/4` and `update_in/4`. `update/5` inserts a default for a missing key, `update!/4` raises a `KeyError`.
 
-``` elixir
-pncounter = CRDT.PNCounter.new
-pncounter = pncounter |> CRDT.PNCounter.increment(:a, 5) # => %CRDT.PNCounter{pos: %{a: 5}, neg: %{}}
-pncounter = pncounter |> CRDT.PNCounter.increment(:a, 2) # => %CRDT.PNCounter{pos: %{a: 7}, neg: %{}}
-CRDT.value(pncounter) # => 7
-```
+## Rules for using it
 
-#### Decrementing
-Decrementing a `CRDT.PNCounter` is done via the `CRDT.PNCounter.decrement/3` function.
-Decrementing a pncounter will update only the `neg` actor => value map.
-If no value is given, it will be updated by 1 by default.
+- **One writer per actor.** Two replicas must never write concurrently under the same actor, because their updates would get the same dot and be mistaken for one. Give each node, process or coordinator its own actor.
+- **Removal hides, it does not reset.** `AWORMap.remove/2` hides a key but keeps its value, so that merging gives the same result in any order. If a replica that still holds the old value is merged after a re-add, the old state is merged into the new value. Use a fresh key if a value must start from zero.
+- **Merge any way you like.** Merging is commutative, associative and idempotent, so duplicated, reordered and repeated merges are safe.
 
-``` elixir
-pncounter = CRDT.PNCounter.new
-pncounter = pncounter |> CRDT.PNCounter.decrement(:a, 5) # => %CRDT.PNCounter{pos: %{}, neg: %{a: 5}}
-pncounter = pncounter |> CRDT.PNCounter.decrement(:a, 2) # => %CRDT.PNCounter{pos: %{}, neg: %{a: 7}}
-CRDT.value(pncounter) # => -7
-```
+## How it works
 
-#### Merging
-Merging two PNCounters preserves all actors in both, taking the higher value per actor for both positive and negative maps.
+`AWORSet` and `AWORMap` are built on two internal modules:
 
-``` elixir
-pncounter1 = CRDT.PNCounter.new |> CRDT.PNCounter.increment(:a, 5)
-pncounter2 = CRDT.PNCounter.new |> CRDT.PNCounter.decrement(:a, 5)
-merged = CRDT.merge(pncounter1, pncounter2)
-CRDT.value(merged) # => 0
-```
+- `CRDT.DotContext` records which events a replica has seen. A version vector (`%{a: 3}` means all events of `a` up to version 3) is kept compact, and a dot cloud holds the events that are not contiguous yet.
+- `CRDT.DotKernel` maps dots, which are `{actor, version}` pairs, to values. Removing a value deletes its dot from the entries but not from the context, and the context then acts as a tombstone. When merging, a dot that is missing on one side but covered by its context was removed, and a dot the context has never seen is new.
 
-### `CRDT.LWWRegister`
+`AWORSet.add/3` replaces the value's old dots with a fresh one. A concurrent remove has never seen that dot, so the add wins.
 
-A `CRDT.LWWRegister` is a crdt used when we are interested in having the most recent information available (Last Write Wins).
-It contains a value and the corresponding timestamp.
+`AWORMap` keeps its keys in an `AWORSet` and its values in a plain map. Merging joins the key sets and merges the values of all keys, also hidden ones, which is what makes the result independent of the merge order.
 
-#### Initializing
+## Testing
 
-When initialized without starting values, the `CRDT.LWWRegister` initial value is 'nil'.
+The merge laws of every type are checked with property tests ([StreamData](https://hex.pm/packages/stream_data)). The generators build states from random operation sequences on several actors, with replicas that diverge from a shared ancestor. Type-specific properties cover add-wins and observed-remove behavior and the compaction of `DotContext`. The examples in the module documentation run as doctests.
 
-``` elixir
-register = CRDT.LWWRegister.new #=> %CRDT.LWWRegister{value: nil, timestamp: 1698400752943930708}
-CRDT.value(register) #=> nil
-```
+## Limitations
 
-#### Updating
+- `CRDT.DeltaAWORSet` is an unfinished experiment and not covered by the tests.
+- `DotContext.contains?/2` is linear in the size of the dot cloud, and `DotKernel.remove/2` scans all entries. Both are fine for small and short-lived data.
 
-Updating a `CRDT.LWWRegister` is done via the `CRDT.LWWRegister.set/2` function.
-This will update the value with the current system time.
+## Further reading
 
-``` elixir
-register = CRDT.LWWRegister.new
-register = register |> CRDT.LWWRegister.set("hello register") # => %CRDT.LWWRegister{value: "hello register", timestamp: 1700218890688914751}
-CRDT.value(register) # => "hello register"
-```
-
-#### Merging
-
-Merging two LWWRegisters will simply take the most recent value.
-
-``` elixir
-register1 = CRDT.LWWRegister.new |> CRDT.LWWRegister.set("hello")
-register2 = CRDT.LWWRegister.new |> CRDT.LWWRegister.set("latest_hello")
-merged = CRDT.merge(register1, register2)
-CRDT.value(merged) # => "latest_hello"
-```
-
-### `CRDT.AWORSet`
-
-A `CRDT.AWORSet` is an add-wins observed-remove set. It supports adding and removing elements,
-with concurrent add and remove of the same element resolving in favor of the add.
-
-#### Adding and removing
-
-``` elixir
-set = CRDT.AWORSet.new
-set = set |> CRDT.AWORSet.add(:a, "hello")
-CRDT.value(set) # => ["hello"]
-
-set = set |> CRDT.AWORSet.remove("hello")
-CRDT.value(set) # => []
-```
-
-#### Merging
-
-When two replicas concurrently add and remove the same element, the add wins.
-
-``` elixir
-set1 = CRDT.AWORSet.new |> CRDT.AWORSet.add(:a, "hello")
-set2 = CRDT.AWORSet.new |> CRDT.AWORSet.add(:b, "world")
-merged = CRDT.merge(set1, set2)
-CRDT.value(merged) # => ["hello", "world"]
-```
-
-### `CRDT.AWORMap`
-
-A `CRDT.AWORMap` is used to store events in a key => value map. The values stored in an AWORMap are crdts themselves.
-Merging strategy follows those of the crdts contained in the map.
-
-#### Initializing
-The value of a new map is an empty map.
-
-``` elixir
-map = CRDT.AWORMap.new
-CRDT.value(map) #=> %{}
-```
-When initialized the `CRDT.AWORMap` has this structure:
-
-``` elixir
-%CRDT.AWORMap{
-  keys: %CRDT.AWORSet{
-    dot_kernel: %CRDT.DotKernel{
-      dot_context: %CRDT.DotContext{version_vector: %{}, dot_cloud: []},
-      entries: %{}
-    }
-  },
-  entries: %{}
-}
-```
-
-Inside `CRDT.DotKernel` are the operations performed on the map: which actor made the change, the number of operation and the value added.
-Inside the outer entries there is the map keylist with the current values.
-
-It's possible to put a crdt in the `CRDT.AWORMap` through the `CRDT.AWORMap.put/4` function.
-It's necessary to specify the actor who make the change, the key under which the crdt will be stored and the crdt itself.
-
-``` elixir
-map = CRDT.AWORMap.new
-map = map |> CRDT.AWORMap.put(:a, :key, CRDT.GCounter.new())
-CRDT.value(map) #=> %{key: 0}
-```
-
-#### Updating
-
-Updating a `CRDT.AWORMap` is done via the `CRDT.AWORMap.update!/4` function.
-It's possible to pass a function as an argument that will be applied as the updated value of `key`
-
-``` elixir
-map = CRDT.AWORMap.new
-map = map |> CRDT.AWORMap.put(:a, :key, CRDT.GCounter.new() |> CRDT.GCounter.increment(:a, 1))
-CRDT.value(map) #=> %{key: 1}
-map = map |> CRDT.AWORMap.update!(:a, :key, &(CRDT.GCounter.increment(&1, :a, 100)))
-CRDT.value(map) #=> %{key: 101}
-```
-
-##### Update vs Update! 
-- `CRDT.AWORMap.update!/4` if the given "key" is not present in the AWORMap, a `KeyError` exception is raised.
-- `CRDT.AWORMap.update/5` if the given "key" is not present in the AWORMap, the default value is inserted as the crdt of `key`
-
-#### Merging
-
-Merging two AWORMaps uses the same merge strategies as their crdts stored inside them.
-
-``` elixir
-map1 = CRDT.AWORMap.new |> CRDT.AWORMap.put(:a, :key, CRDT.GCounter.new() |> CRDT.GCounter.increment(:a, 1))
-map2 = CRDT.AWORMap.new |> CRDT.AWORMap.put(:b, :key2, CRDT.GCounter.new() |> CRDT.GCounter.increment(:b, 100))
-merged_map = CRDT.merge(map1, map2)
-CRDT.value(merged_map) #=> %{key: 1, key2: 100}
-```
-
-## Known issues and limitations
-
-- Development of δ-crdts is still work in progress.
-- [Remove](https://github.com/platogo/crdt/issues/8) operation in AWORSet gives unexpected results.
-- **AWORMap value resurrection on remove + re-add:** The entries in an AWORMap do not participate in the causal context. If a key is removed and re-added with a fresh CRDT value, merging with a stale replica that still holds the old value will resurrect the old value (because CRDT merges are union-like). This is a known limitation of this OR-Map design. The proper fix requires values to participate in the dot-based causal context recursively, as described in Almeida et al., "Delta State Replicated Data Types" (2018).
-
-## Potential performance improvements
-
-- **DotContext `dot_cloud` is a list**, making `contains?/2` O(n) for cloud lookups. Using a `MapSet` would give O(1) lookups. In practice `compress/0` keeps the cloud small, but under heavy concurrent operations with gaps the cloud can grow.
-- **DotKernel `remove/2` scans all entries by value** (O(n)). For large sets, a reverse index from values to dots would be more efficient.
-
-## Acknowledgments
-
-Articles
-
-- Bartosz Sypytkowski series: [An introduction to state-based CRDTs](https://www.bartoszsypytkowski.com/the-state-of-a-state-based-crdts/)
-- [CRDT and order theory](https://www.youtube.com/watch?v=OOlnp2bZVRs) 
-
-Papers
-
-- Marc Shapiro original paper on [Conflict-free Replicated Data Types](https://inria.hal.science/hal-00932836/file/CRDTs_SSS-2011.pdf)
+- Bartosz Sypytkowski, [An introduction to state-based CRDTs](https://www.bartoszsypytkowski.com/the-state-of-a-state-based-crdts/)
+- [CRDT and order theory](https://www.youtube.com/watch?v=OOlnp2bZVRs)
+- Shapiro et al., [Conflict-free Replicated Data Types](https://inria.hal.science/hal-00932836/file/CRDTs_SSS-2011.pdf)
 
 ## License
 
 The library is available as open source under the terms of the [MIT License](https://opensource.org/licenses/MIT).
-
-[(Back to top)](#table-of-contents)
