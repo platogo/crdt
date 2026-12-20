@@ -171,26 +171,19 @@ defmodule CRDT.PropertiesTest do
       end
     end
 
-    test "states keep the empty dot_cloud field that older releases pattern match on" do
-      context = DotContext.new()
-      {_dot, next} = DotContext.next_dot(context, :a)
+    test "states from a version with a dot_cloud field still merge" do
+      legacy =
+        CRDT.AWORSet.new()
+        |> CRDT.AWORSet.add(:b, 2)
+        |> update_in(
+          [Access.key!(:dot_kernel), Access.key!(:dot_context)],
+          &Map.put(&1, :dot_cloud, [])
+        )
 
-      for built <- [context, next, DotContext.merge(next, context)] do
-        assert %DotContext{dot_cloud: []} = built
-      end
+      current = CRDT.AWORSet.add(CRDT.AWORSet.new(), :a, 1)
 
-      set = CRDT.AWORSet.new() |> CRDT.AWORSet.add(:a, 1) |> CRDT.merge(CRDT.AWORSet.new())
-      assert %DotContext{dot_cloud: []} = set.dot_kernel.dot_context
-    end
-
-    test "contexts without the dot_cloud field are accepted" do
-      bare = Map.delete(DotContext.new(), :dot_cloud)
-      {_dot, next} = DotContext.next_dot(DotContext.new(), :b)
-
-      # apply/3 keeps the compiler from rejecting the deliberately malformed struct
-      assert DotContext.contains?(apply(DotContext, :merge, [bare, next]), {:b, 1})
-      assert DotContext.contains?(apply(DotContext, :merge, [next, bare]), {:b, 1})
-      assert {{:a, 1}, _} = apply(DotContext, :next_dot, [bare, :a])
+      assert Enum.sort(CRDT.value(CRDT.merge(legacy, current))) == [1, 2]
+      assert Enum.sort(CRDT.value(CRDT.merge(current, legacy))) == [1, 2]
     end
   end
 end
