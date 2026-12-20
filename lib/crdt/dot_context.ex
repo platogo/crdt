@@ -1,19 +1,23 @@
 defmodule CRDT.DotContext do
   @moduledoc """
-  A DotContext is a data structure that contains a version vector and a dot cloud.
+  A DotContext records which events a replica has seen.
 
-  The version vector is a map from actors to the maximum version of a dot that has been added to
-  the dot context on behalf of that actor.
+  It is a version vector: a map from actors to the highest version of a dot
+  seen from that actor. A dot `{actor, version}` is contained if `version` is
+  at most the version stored for `actor`. This is correct because replicas
+  exchange their full state, so a replica that has seen version `n` of an actor
+  has also seen all versions before it.
+
+  The struct still has a `dot_cloud` field. It is always empty and ignored, and
+  only exists so that replicas that run a release which reads it keep working
+  while a new release rolls out. It will be removed afterwards.
   """
 
   @type actor :: term
   @type version :: pos_integer
   @type dot :: {actor, version}
 
-  @type t :: %__MODULE__{
-          version_vector: %{actor => version},
-          dot_cloud: list(dot)
-        }
+  @type t :: %__MODULE__{version_vector: %{actor => version}, dot_cloud: []}
 
   defstruct version_vector: %{}, dot_cloud: []
 
@@ -23,7 +27,7 @@ defmodule CRDT.DotContext do
   ## Examples
 
         iex> CRDT.DotContext.new()
-        %CRDT.DotContext{version_vector: %{}, dot_cloud: []}
+        %CRDT.DotContext{version_vector: %{}}
   """
   @spec new() :: t()
   def new, do: %__MODULE__{}
@@ -35,19 +39,14 @@ defmodule CRDT.DotContext do
 
       iex> CRDT.DotContext.new() |> CRDT.DotContext.contains?({:a, 1})
       false
+
+      iex> {_dot, context} = CRDT.DotContext.new() |> CRDT.DotContext.next_dot(:a)
+      ...> CRDT.DotContext.contains?(context, {:a, 1})
+      true
   """
   @spec contains?(t(), dot()) :: boolean
-  def contains?(
-        %__MODULE__{version_vector: version_vector, dot_cloud: dot_cloud},
-        {actor, version} = dot
-      ) do
-    case version_vector do
-      %{^actor => maximum_version} when version <= maximum_version ->
-        true
-
-      _ ->
-        Enum.any?(dot_cloud, &(&1 == dot))
-    end
+  def contains?(%__MODULE__{version_vector: version_vector}, {actor, version}) do
+    Map.get(version_vector, actor, 0) >= version
   end
 
   @doc """
@@ -56,105 +55,32 @@ defmodule CRDT.DotContext do
   ## Examples
 
       iex> CRDT.DotContext.new() |> CRDT.DotContext.next_dot(:a)
-      {{:a, 1}, %CRDT.DotContext{version_vector: %{a: 1}, dot_cloud: []}}
+      {{:a, 1}, %CRDT.DotContext{version_vector: %{a: 1}}}
   """
   @spec next_dot(t(), actor()) :: {dot(), t()}
   def next_dot(%__MODULE__{version_vector: version_vector} = dot_context, actor) do
     version = Map.get(version_vector, actor, 0) + 1
 
-    {
-      {actor, version},
-      %{
-        dot_context
-        | version_vector: Map.put(version_vector, actor, version)
-      }
-    }
+    {{actor, version}, %{dot_context | version_vector: Map.put(version_vector, actor, version)}}
   end
 
   @doc """
-  Adds `dot` to `dot_cloud`.
+  Merges two DotContexts by taking the higher version per actor.
 
   ## Examples
 
-      iex> CRDT.DotContext.new() |> CRDT.DotContext.add({:a, 1})
-      %CRDT.DotContext{version_vector: %{}, dot_cloud: [{:a, 1}]}
-  """
-  @spec add(t(), dot()) :: t()
-  def add(%__MODULE__{dot_cloud: dot_cloud} = dot_context, dot) do
-    %{dot_context | dot_cloud: [dot | dot_cloud]}
-  end
-
-  @doc """
-  Compresses `dot_context` by removing dots from the dot cloud that are part of the contiguous
-  sequence of dots encoded in the version vector.
-
-  ## Examples
-
-      iex> CRDT.DotContext.new()
-      ...> |> CRDT.DotContext.add({:a, 2})
-      ...> |> CRDT.DotContext.add({:a, 1})
-      ...> |> CRDT.DotContext.add({:a, 5})
-      ...> |> CRDT.DotContext.add({:a, 3})
-      ...> |> CRDT.DotContext.add({:b, 2})
-      ...> |> CRDT.DotContext.compress()
-      %CRDT.DotContext{version_vector: %{a: 3}, dot_cloud: [{:b, 2}, {:a, 5}]}
-  """
-  @spec compress(t()) :: t()
-  def compress(%__MODULE__{version_vector: version_vector, dot_cloud: dot_cloud}) do
-    {version_vector, dot_cloud} =
-      for {actor, version} = dot <- Enum.sort(dot_cloud), reduce: {version_vector, []} do
-        {version_vector, dot_cloud} ->
-          maximum_version = Map.get(version_vector, actor, 0)
-
-          case version do
-            version when version == maximum_version + 1 ->
-              {Map.put(version_vector, actor, version), dot_cloud}
-
-            version when version <= maximum_version ->
-              {version_vector, dot_cloud}
-
-            _ ->
-              {version_vector, [dot | dot_cloud]}
-          end
-      end
-
-    %__MODULE__{version_vector: version_vector, dot_cloud: dot_cloud}
-  end
-
-  @doc """
-  Merges two DotContexts.
-
-  ## Examples
-
-      iex> CRDT.DotContext.new()
-      ...> |> CRDT.DotContext.add({:a, 2})
-      ...> |> CRDT.DotContext.add({:a, 1})
-      ...> |> CRDT.DotContext.add({:a, 5})
-      ...> |> CRDT.DotContext.add({:a, 3})
-      ...> |> CRDT.DotContext.merge(
-      ...>   CRDT.DotContext.new()
-      ...>   |> CRDT.DotContext.add({:a, 4})
-      ...>   |> CRDT.DotContext.add({:a, 7})
-      ...>   |> CRDT.DotContext.add({:a, 2})
-      ...>   |> CRDT.DotContext.add({:b, 2})
-      ...> )
-      %CRDT.DotContext{version_vector: %{a: 5}, dot_cloud: [{:b, 2}, {:a, 7}]}
+      iex> a = %CRDT.DotContext{version_vector: %{a: 2, b: 1}}
+      ...> b = %CRDT.DotContext{version_vector: %{a: 1, c: 4}}
+      ...> CRDT.DotContext.merge(a, b)
+      %CRDT.DotContext{version_vector: %{a: 2, b: 1, c: 4}}
   """
   @spec merge(t(), t()) :: t()
   def merge(
-        %__MODULE__{version_vector: version_vector_a, dot_cloud: dot_cloud_a},
-        %__MODULE__{version_vector: version_vector_b, dot_cloud: dot_cloud_b}
+        %__MODULE__{version_vector: version_vector_a},
+        %__MODULE__{version_vector: version_vector_b}
       ) do
-    version_vector =
-      Map.merge(
-        version_vector_a,
-        version_vector_b,
-        fn _key, version_a, version_b ->
-          max(version_a, version_b)
-        end
-      )
-
-    %__MODULE__{version_vector: version_vector, dot_cloud: dot_cloud_a ++ dot_cloud_b}
-    |> compress()
+    %__MODULE__{
+      version_vector: Map.merge(version_vector_a, version_vector_b, fn _, a, b -> max(a, b) end)
+    }
   end
 end

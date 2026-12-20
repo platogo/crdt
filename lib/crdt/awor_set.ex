@@ -23,7 +23,7 @@ defmodule CRDT.AWORSet do
       iex> CRDT.AWORSet.new()
       %CRDT.AWORSet{
         dot_kernel: %CRDT.DotKernel{
-          dot_context: %CRDT.DotContext{version_vector: %{}, dot_cloud: []},
+          dot_context: %CRDT.DotContext{version_vector: %{}},
           entries: %{}
         }
       }
@@ -39,7 +39,7 @@ defmodule CRDT.AWORSet do
       iex> CRDT.AWORSet.new() |> CRDT.AWORSet.add(:a, "value")
       %CRDT.AWORSet{
         dot_kernel: %CRDT.DotKernel{
-          dot_context: %CRDT.DotContext{version_vector: %{a: 1}, dot_cloud: []},
+          dot_context: %CRDT.DotContext{version_vector: %{a: 1}},
           entries: %{{:a, 1} => "value"}
         }
       }
@@ -62,7 +62,7 @@ defmodule CRDT.AWORSet do
       iex> CRDT.AWORSet.new() |> CRDT.AWORSet.add(:a, "value") |> CRDT.AWORSet.remove("value")
       %CRDT.AWORSet{
         dot_kernel: %CRDT.DotKernel{
-          dot_context: %CRDT.DotContext{version_vector: %{a: 1}, dot_cloud: []},
+          dot_context: %CRDT.DotContext{version_vector: %{a: 1}},
           entries: %{}
         }
       }
@@ -100,7 +100,7 @@ defmodule CRDT.AWORSet do
         ...> )
         %CRDT.AWORSet{
           dot_kernel: %CRDT.DotKernel{
-            dot_context: %CRDT.DotContext{version_vector: %{a: 1, b: 1}, dot_cloud: []},
+            dot_context: %CRDT.DotContext{version_vector: %{a: 1, b: 1}},
             entries: %{{:a, 1} => "value1", {:b, 1} => "value2"}
           }
         }

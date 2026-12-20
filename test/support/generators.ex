@@ -16,7 +16,7 @@ defmodule CRDT.Generators do
   @actors [:a, :b, :c]
   @keys [:k1, :k2, :k3]
   @elements [1, 2, 3, 4]
-  @max_version 8
+  @max_dots 15
 
   @doc "The actors used by all generators."
   def actors, do: @actors
@@ -112,25 +112,16 @@ defmodule CRDT.Generators do
   defp apply_op(:aw_or_map, {:remove, _actor, key}, s), do: CRDT.AWORMap.remove(s, key)
 
   @doc """
-  Generates a `CRDT.DotContext` built from `next_dot/2` and arbitrary `add/2`
-  calls, so that its dot cloud may contain gaps. The result is not compressed.
+  Generates a `CRDT.DotContext` by taking the next dot of random actors.
   """
   def dot_context do
-    gen all(ops <- list_of(dot_context_op(), max_length: 15)) do
-      Enum.reduce(ops, CRDT.DotContext.new(), fn
-        {:next, actor}, ctx -> ctx |> CRDT.DotContext.next_dot(actor) |> elem(1)
-        {:add, actor, version}, ctx -> CRDT.DotContext.add(ctx, {actor, version})
+    gen all(actors <- list_of(member_of(@actors), max_length: @max_dots)) do
+      Enum.reduce(actors, CRDT.DotContext.new(), fn actor, context ->
+        context |> CRDT.DotContext.next_dot(actor) |> elem(1)
       end)
     end
   end
 
-  defp dot_context_op do
-    one_of([
-      tuple({constant(:next), member_of(@actors)}),
-      tuple({constant(:add), member_of(@actors), integer(1..@max_version)})
-    ])
-  end
-
-  @doc "All dots a generated `dot_context/0` can possibly contain."
-  def all_dots, do: for(actor <- @actors, version <- 1..(@max_version + 15), do: {actor, version})
+  @doc "All dots a generated `dot_context/0` can possibly contain, and a few more."
+  def all_dots, do: for(actor <- @actors, version <- 1..(@max_dots + 1), do: {actor, version})
 end
