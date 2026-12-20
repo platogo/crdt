@@ -1,5 +1,5 @@
 {
-  description = "Blutoir - Nerves-based smart meter power management system";
+  description = "CRDT - composable conflict-free replicated data types in Elixir";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -10,15 +10,13 @@
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
-
-        beam = pkgs.beam.packagesWith pkgs.beam.interpreters.erlang_28;
-        elixir = beam.elixir_1_19;
-
       in
       {
         devShells.default = pkgs.mkShell {
+          # newest Elixir available in nixpkgs
           buildInputs = [
-            elixir
+            pkgs.beamPackages.elixir_1_20
+            pkgs.beamPackages.erlang
           ];
         };
       }

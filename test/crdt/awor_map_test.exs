@@ -12,6 +12,72 @@ defmodule CRDT.AWORMapTest do
     end
   end
 
+  describe "remove/2 with concurrent re-add" do
+    alias CRDT.{AWORMap, GCounter}
+
+    # b still has the key, c removed it, a removed and re-added it.
+    setup do
+      ancestor =
+        AWORMap.new()
+        |> AWORMap.put(:a, :k, GCounter.new())
+        |> AWORMap.update!(:a, :k, &GCounter.increment(&1, :a, 1))
+
+      a = ancestor |> AWORMap.remove(:k) |> AWORMap.put(:a, :k, GCounter.new())
+      %{a: a, b: ancestor, c: AWORMap.remove(ancestor, :k)}
+    end
+
+    test "merge is associative", %{a: a, b: b, c: c} do
+      left = CRDT.merge(CRDT.merge(a, b), c)
+      right = CRDT.merge(a, CRDT.merge(b, c))
+
+      assert CRDT.value(left) == CRDT.value(right)
+    end
+
+    test "merge is commutative", %{a: a, b: b, c: c} do
+      assert CRDT.value(CRDT.merge(a, CRDT.merge(b, c))) ==
+               CRDT.value(CRDT.merge(CRDT.merge(c, b), a))
+    end
+  end
+
+  describe "removed keys" do
+    alias CRDT.{AWORMap, GCounter}
+
+    setup do
+      map =
+        AWORMap.new()
+        |> AWORMap.put(:a, :k, GCounter.new(a: 1))
+        |> AWORMap.remove(:k)
+
+      %{map: map}
+    end
+
+    test "are hidden from reads", %{map: map} do
+      refute AWORMap.has_key?(map, :k)
+      assert AWORMap.fetch(map, :k) == :error
+      assert AWORMap.get(map, :k) == nil
+      assert CRDT.value(map) == %{}
+      assert CRDT.Access.get_in(map, [:k]) == nil
+    end
+
+    test "update/5 uses the default instead of the removed value", %{map: map} do
+      updated = AWORMap.update(map, :a, :k, GCounter.new(), &GCounter.increment(&1, :a, 1))
+
+      assert CRDT.value(updated) == %{k: 0}
+    end
+
+    test "update!/4 raises", %{map: map} do
+      assert_raise KeyError, fn -> AWORMap.update!(map, :a, :k, & &1) end
+    end
+
+    test "keep their state when merged with a concurrent add" do
+      base = AWORMap.new() |> AWORMap.put(:a, :k, GCounter.new(a: 1))
+      removed = AWORMap.remove(base, :k)
+      re_added = AWORMap.put(base, :b, :k, GCounter.new(b: 2))
+
+      assert CRDT.value(CRDT.merge(removed, re_added)) == %{k: 3}
+    end
+  end
+
   describe "KeyError on missing keys" do
     test "fetch!/2 raises on missing key" do
       assert_raise KeyError, fn ->
